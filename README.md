@@ -126,3 +126,9 @@ docker run ... -e AI_MODEL=openai/gpt-5.1 ...
 
 ## License
 MIT – feel free to fork, modify, and use commercially.
+
+---
+
+<img src="https://nikita.global/wp-content/themes/ngtheme/img/logo.svg" width="120" alt="nikita.global">
+
+Автор: [nikita.global](https://t.me/nikitaglobalru/674)
