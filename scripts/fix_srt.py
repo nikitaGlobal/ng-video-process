@@ -16,13 +16,13 @@ def load_api_key() -> str:
         with open(path) as f:
             return f.read().strip()
     except FileNotFoundError:
-        print(f"[ERROR] API key file not found: {path}", file=sys.stderr)
+        print(f"[ERROR] Файл API-ключа не найден: {path}", file=sys.stderr)
         sys.exit(1)
 
 
 def main():
     if len(sys.argv) != 3:
-        print(f"Usage: {sys.argv[0]} <input.srt> <output.srt>", file=sys.stderr)
+        print(f"Использование: {sys.argv[0]} <input.srt> <output.srt>", file=sys.stderr)
         sys.exit(1)
 
     input_path = sys.argv[1]
@@ -32,7 +32,7 @@ def main():
         srt_text = f.read().strip()
 
     if not srt_text:
-        print("[WARN] Empty SRT, copying as-is", file=sys.stderr)
+        print("[WARN] Пустой SRT, копирую как есть", file=sys.stderr)
         with open(output_path, "w", encoding="utf-8") as dst:
             dst.write("")
         return
@@ -43,7 +43,7 @@ def main():
 
     max_chars = 60000
     if len(srt_text) <= max_chars:
-        print(f"[fix_srt] Sending SRT ({len(srt_text)} chars) to {provider_name}...",
+        print(f"[fix_srt] Отправляю SRT ({len(srt_text)} символов) в {provider_name}...",
               file=sys.stderr)
         fixed = provider.fix(api_key, srt_text)
     else:
@@ -58,8 +58,8 @@ def main():
                 continue
             if batch_size + len(block) > max_chars and batch:
                 batch_text = "\n\n".join(batch)
-                print(f"[fix_srt] Sending part {part} "
-                      f"({batch_size} chars, {len(batch)} blocks) to {provider_name}...",
+                print(f"[fix_srt] Отправляю часть {part} "
+                      f"({batch_size} символов, {len(batch)} блоков) в {provider_name}...",
                       file=sys.stderr)
                 fixed_blocks.append(provider.fix(api_key, batch_text))
                 batch = []
@@ -69,8 +69,8 @@ def main():
             batch_size += len(block) + 2
         if batch:
             batch_text = "\n\n".join(batch)
-            print(f"[fix_srt] Sending last part "
-                  f"({batch_size} chars, {len(batch)} blocks) to {provider_name}...",
+            print(f"[fix_srt] Отправляю последнюю часть "
+                  f"({batch_size} символов, {len(batch)} блоков) в {provider_name}...",
                   file=sys.stderr)
             fixed_blocks.append(provider.fix(api_key, batch_text))
         fixed = "\n\n".join(fixed_blocks)
@@ -79,15 +79,15 @@ def main():
         r"\d{2}:\d{2}:\d{2}[.,]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[.,]\d{3}", fixed))
 
     if not has_timestamps:
-        print(f"[WARN] {provider_name} returned response without timestamps, using original.",
+        print(f"[WARN] {provider_name} вернул ответ без таймкодов, использую исходный текст.",
               file=sys.stderr)
-        print(f"[DEBUG] First 300 chars: {repr(fixed[:300])}", file=sys.stderr)
+        print(f"[DEBUG] Первые 300 символов ответа: {repr(fixed[:300])}", file=sys.stderr)
         fixed = srt_text
 
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(fixed + "\n")
 
-    print(f"[fix_srt] Done: {output_path} (timestamps: {has_timestamps})", file=sys.stderr)
+    print(f"[fix_srt] Готово: {output_path} (таймкоды: {has_timestamps})", file=sys.stderr)
 
 
 if __name__ == "__main__":

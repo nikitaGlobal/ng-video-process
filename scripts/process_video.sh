@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# process_video.sh – full pipeline: audio → transcription → subtitles → video
-# Usage:
-#   process_video.sh <input_video> [output_video] [--pretext "text"] [--logo logo.png]
+# process_video.sh – полный конвейер: аудио → транскрипция → субтитры → видео
+# Использование:
+#   process_video.sh <input_video> [output_video] [--pretext "текст"] [--logo logo.png]
 
 set -euo pipefail
 
@@ -17,14 +17,14 @@ while [[ $# -gt 0 ]]; do
     --logo)
       LOGO="$2"; shift 2 ;;
     -*)
-      echo "Unknown option: $1" >&2; exit 1 ;;
+      echo "Неизвестный аргумент: $1" >&2; exit 1 ;;
     *)
       if [[ -z "$INPUT" ]]; then
         INPUT="$1"
       elif [[ -z "$OUTPUT" ]]; then
         OUTPUT="$1"
       else
-        echo "Too many arguments" >&2; exit 1
+        echo "Слишком много аргументов" >&2; exit 1
       fi
       shift ;;
   esac
@@ -49,42 +49,42 @@ if [[ -f "$AI_KEY_FILE" ]]; then
   STEPS=5
 fi
 
-# --- Cache by audio stream hash ---
+# --- Кэш по хешу аудиопотока ---
 mkdir -p "$CACHE_DIR"
 AUDIO_HASH=$(ffmpeg -i "$INPUT" -map 0:a:0 -f md5 - 2>/dev/null | tail -1 | awk '{print $NF}')
 CACHED_WAV="$CACHE_DIR/${AUDIO_HASH}.wav"
 CACHED_SRT="$CACHE_DIR/${AUDIO_HASH}.srt"
 
-# Step 1: extract audio (or use cache)
+# Шаг 1: извлечение аудио (или из кэша)
 if [[ -f "$CACHED_WAV" ]]; then
-  echo "[1/$STEPS] Found cached audio ($CACHED_WAV)"
+  echo "[1/$STEPS] Найдено кэшированное аудио ($CACHED_WAV)"
   TMP_WAV="$CACHED_WAV"
 else
-  echo "[1/$STEPS] Extracting audio (16kHz mono)..."
+  echo "[1/$STEPS] Извлекаю аудио (16кГц моно)..."
   TMP_WAV=$(mktemp --suffix=.wav)
   ffmpeg -y -i "$INPUT" -ac 1 -ar 16000 "$TMP_WAV" -loglevel error
   cp "$TMP_WAV" "$CACHED_WAV"
 fi
 
-# Step 2: transcribe (or use cache)
+# Шаг 2: распознавание речи (или из кэша)
 if [[ -f "$CACHED_SRT" ]]; then
-  echo "[2/$STEPS] Found cached subtitles ($CACHED_SRT)"
+  echo "[2/$STEPS] Найдены кэшированные субтитры ($CACHED_SRT)"
   cp "$CACHED_SRT" "$SUBTITLES_SRT"
 else
-  echo "[2/$STEPS] Transcribing speech (whisper.cpp)..."
+  echo "[2/$STEPS] Распознаю речь (whisper.cpp)..."
   mkdir -p /app/subtitles
   "$WHISP_BIN" -m "$MODEL" -f "$TMP_WAV" -l "$LANG" -osrt -of /app/subtitles/subtitles 2>/dev/null
 
   if [[ ! -f "$SUBTITLES_SRT" ]]; then
-    echo "[ERROR] Subtitles not created"
+    echo "[ERROR] Субтитры не созданы"
     exit 1
   fi
   cp "$SUBTITLES_SRT" "$CACHED_SRT"
 fi
 
-# --- Pretext: insert as first SRT block ---
+# --- Pretext: вставка первым блоком SRT ---
 if [[ -n "$PRETEXT" ]]; then
-  echo "[*] Adding pretext to subtitles..."
+  echo "[*] Добавляю предупреждение в начало субтитров..."
   TMP_SRT=$(mktemp --suffix=.srt)
   {
     echo "0"
@@ -103,11 +103,11 @@ fi
 
 CURRENT_STEP=3
 if [[ -f "$AI_KEY_FILE" ]]; then
-  echo "[3/$STEPS] Fixing spelling & context ($AI_PROVIDER)..."
+  echo "[3/$STEPS] Исправляю орфографию и контекст ($AI_PROVIDER)..."
   FIXED_SRT="/app/subtitles/subtitles_fixed.srt"
   AI_API_KEY_FILE="$AI_KEY_FILE" AI_PROVIDER="$AI_PROVIDER" \
     python3 /app/scripts/fix_srt.py "$SUBTITLES_SRT" "$FIXED_SRT" || {
-    echo "[WARN] AI fix failed, using original subtitles"
+    echo "[WARN] Исправление не удалось, использую исходные субтитры"
   }
   if [[ -f "$FIXED_SRT" ]]; then
     SUBTITLES_SRT="$FIXED_SRT"
@@ -115,28 +115,28 @@ if [[ -f "$AI_KEY_FILE" ]]; then
   CURRENT_STEP=4
 fi
 
-echo "[$CURRENT_STEP/$STEPS] Converting SRT to ASS..."
+echo "[$CURRENT_STEP/$STEPS] Конвертирую SRT в ASS..."
 TMP_ASS=$(mktemp --suffix=.ass)
 ffmpeg -y -i "$SUBTITLES_SRT" "$TMP_ASS" -loglevel error 2>/dev/null || {
-  echo "[WARN] SRT->ASS conversion failed, using SRT directly."
+  echo "[WARN] Конвертация SRT→ASS не удалась, использую SRT напрямую."
   rm -f "$TMP_ASS"
   TMP_ASS=""
 }
 
-# --- Logo preparation ---
+# --- Подготовка логотипа ---
 LOGO_PATH=""
 if [[ -n "$LOGO" ]]; then
   TMP_LOGO=$(mktemp --suffix=.png)
   if [[ "$LOGO" =~ ^https?:// ]]; then
-    echo "[*] Downloading logo..."
+    echo "[*] Скачиваю логотип..."
     curl -sL -o "$TMP_LOGO" "$LOGO" || {
-      echo "[WARN] Failed to download logo: $LOGO"
+      echo "[WARN] Не удалось скачать логотип: $LOGO"
       rm -f "$TMP_LOGO"
       TMP_LOGO=""
     }
   else
     cp "$LOGO" "$TMP_LOGO" 2>/dev/null || {
-      echo "[WARN] Logo file not found: $LOGO"
+      echo "[WARN] Файл логотипа не найден: $LOGO"
       rm -f "$TMP_LOGO"
       TMP_LOGO=""
     }
@@ -144,9 +144,9 @@ if [[ -n "$LOGO" ]]; then
 
   if [[ -n "${TMP_LOGO:-}" && -f "$TMP_LOGO" ]]; then
     LOGO_PATH=$(mktemp --suffix=.png)
-    echo "[*] Normalizing logo (max 200px width, proportional)..."
+    echo "[*] Нормализую логотип (макс 200px ширина, пропорционально)..."
     ffmpeg -y -i "$TMP_LOGO" -vf "scale='min(200,iw)':-2" "$LOGO_PATH" -loglevel error 2>/dev/null || {
-      echo "[WARN] Failed to process logo"
+      echo "[WARN] Не удалось обработать логотип"
       rm -f "$LOGO_PATH"
       LOGO_PATH=""
     }
@@ -154,7 +154,7 @@ if [[ -n "$LOGO" ]]; then
   fi
 fi
 
-# --- Build ffmpeg filters ---
+# --- Сборка ffmpeg-фильтров ---
 VIDEO_FILTER=""
 NEED_FILTER_COMPLEX=false
 
@@ -185,7 +185,7 @@ else
 fi
 
 FINAL_STEP=$((CURRENT_STEP + 1))
-echo "[$FINAL_STEP/$STEPS] Rendering video with subtitles (Telegram format)..."
+echo "[$FINAL_STEP/$STEPS] Рендерю видео с субтитрами (Telegram-формат)..."
 
 FFMPEG_INPUTS=(-i "$INPUT")
 if [[ -n "$LOGO_PATH" ]]; then
@@ -210,26 +210,26 @@ else
     "$OUTPUT" -loglevel error
 fi
 
-# Cleanup temp files (keep cache)
+# Очистка временных файлов (кэш не трогаем)
 rm -f "$TMP_ASS"
 [[ -n "${LOGO_PATH:-}" && -f "$LOGO_PATH" ]] && rm -f "$LOGO_PATH"
 
-# --- Save subtitle file alongside output ---
+# --- Сохранение файла субтитров ---
 SRT_OUT="$OUTPUT_DIR/${OUTPUT_BASE}.srt"
 cp "$SUBTITLES_SRT" "$SRT_OUT"
-echo "[*] Subtitles saved: $SRT_OUT"
+echo "[*] Субтитры сохранены: $SRT_OUT"
 
-# --- Render clean video (no subtitles, Telegram-optimized) ---
+# --- Чистое видео без субтитров (Telegram-формат) ---
 CLEAN_OUT="$OUTPUT_DIR/${OUTPUT_BASE}_clean.mp4"
-echo "[*] Rendering clean video (no subtitles, Telegram format)..."
+echo "[*] Рендерю чистое видео (без субтитров, Telegram-формат)..."
 ffmpeg -y -i "$INPUT" \
   -c:v libx264 -preset medium -crf 23 \
   -c:a aac -b:a 128k \
   -pix_fmt yuv420p \
   -movflags +faststart \
   "$CLEAN_OUT" -loglevel error
-echo "[*] Clean video saved: $CLEAN_OUT"
+echo "[*] Чистое видео сохранено: $CLEAN_OUT"
 
-echo "[DONE] Ready: $OUTPUT"
-echo "Size: $(du -h "$OUTPUT" | cut -f1)"
-echo "Cache: $(du -sh "$CACHE_DIR" 2>/dev/null | cut -f1 || echo "empty")"
+echo "[DONE] Готово: $OUTPUT"
+echo "Размер: $(du -h "$OUTPUT" | cut -f1)"
+echo "Кэш: $(du -sh "$CACHE_DIR" 2>/dev/null | cut -f1 || echo "пусто")"

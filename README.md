@@ -1,94 +1,118 @@
 # ng-video-process
 
-A Dockerized toolchain for processing videos and generating subtitles for Telegram.  
-Uses whisper.cpp for speech‑to‑text, AI (OpenRouter / DeepSeek) for spelling/context correction, and ffmpeg for video handling.
+Docker-конвейер для обработки видео и генерации субтитров для Telegram.  
+Использует whisper.cpp для распознавания речи, AI (OpenRouter / DeepSeek) для исправления орфографии и контекста, ffmpeg для работы с видео.
 
-## Overview
-1. **Input** – any video file (e.g. downloaded from YouTube).  
-2. **Step 1** – extract audio → run whisper.cpp → SRT subtitles.  
-3. **Step 2** (optional) – fix spelling & context via AI.  
-4. **Step 3** – convert SRT → ASS (or render directly with SRT).  
-5. **Step 4** – render final video with subtitles, optional disclaimer text and logo (Telegram‑optimized format).
+## Как устроен конвейер
 
-## Requirements
+1. **Вход** — любой видеофайл (например, скачанный с YouTube).  
+2. **Шаг 1** — извлечение аудио → whisper.cpp → субтитры SRT.  
+3. **Шаг 2** (опционально) — исправление орфографии и имён через AI.  
+4. **Шаг 3** — конвертация SRT → ASS (либо рендер напрямую из SRT).  
+5. **Шаг 4** — финальный рендер видео с субтитрами, опциональным текстом-предупреждением и логотипом (Telegram-формат).
+
+## Требования
+
 - Docker Engine (>= 20.10)  
-- API key for AI provider (OpenRouter or DeepSeek)
+- API-ключ AI-провайдера (OpenRouter или DeepSeek)
 
-## Quick Start
+## Быстрый старт
 
 ```bash
-# Build with OpenRouter (default)
+# Сборка с OpenRouter (по умолчанию)
 docker build -t ng-video-process .
 
-# Build with DeepSeek
+# Сборка с DeepSeek
 docker build --build-arg AI_PROVIDER=deepseek -t ng-video-process .
 
-# Run without AI correction
+# Запуск без AI-исправления
 docker run --rm \
   -v "$(pwd)/input:/app/input:ro" \
   -v "$(pwd)/output:/app/output" \
   ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
 
-# Run with AI correction (file mount)
+# Запуск с AI-исправлением (файловый ключ)
 docker run --rm \
   -v "$(pwd)/input:/app/input:ro" \
   -v "$(pwd)/output:/app/output" \
   -v "$(pwd)/.ai_api_key:/run/secrets/ai_api_key:ro" \
   ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
 
-# Run with AI + disclaimer text + logo overlay
+# Запуск с AI + текстом-предупреждением + логотипом + кэшем
 LOGO_URL="https://camo.githubusercontent.com/.../logo.svg"
 docker run --rm \
   -v "$(pwd)/input:/app/input:ro" \
   -v "$(pwd)/output:/app/output" \
   -v "$(pwd)/.ai_api_key:/run/secrets/ai_api_key:ro" \
+  -v ng-video-cache:/app/cache \
   ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4 \
   --pretext "Используются автоматические субтитры" \
   --logo "$LOGO_URL"
 ```
 
-### CLI Arguments
+## Аргументы командной строки
 
-| Argument | Description |
-|----------|-------------|
-| `<input>` | Input video file (required) |
-| `<output>` | Output video file (default: `/app/output/video_telegram.mp4`) |
-| `--pretext "text"` | Disclaimer text shown for first 6 seconds at bottom |
-| `--logo <path\|url>` | Logo overlay — top-right, 15% width. Supports png, svg, jpg, gif. URL will be downloaded automatically. |
+| Аргумент | Описание |
+|----------|----------|
+| `<input>` | Входной видеофайл (обязательный) |
+| `<output>` | Выходной видеофайл (по умолчанию: `/app/output/video_telegram.mp4`) |
+| `--pretext "текст"` | Предупреждение, показывается первые 6 секунд в начале видео |
+| `--logo <путь\|url>` | Наложение логотипа — правый верхний угол. Поддерживает png, svg, jpg, gif. URL скачивается автоматически. |
 
-## Docker Secrets (API Key)
+## Выходные файлы
 
-The AI API key is read from `/run/secrets/ai_api_key` inside the container.  
-You can provide it in two ways:
+После обработки в выходной директории создаются три файла:
 
-### Option 1: File mount (development)
+| Файл | Описание |
+|------|----------|
+| `video_telegram.mp4` | Видео с субтитрами и логотипом (если задан) |
+| `video_telegram_clean.mp4` | Чистое видео без субтитров (Telegram-формат) |
+| `video_telegram.srt` | Файл субтитров |
+
+## Кэширование
+
+Кэш хранится по MD5-хешу аудиопотока. При повторном запуске того же видео whisper и извлечение аудио пропускаются.
+
+Чтобы кэш сохранялся между запусками, подключите volume:
 
 ```bash
-# Create key file (excluded from git via .gitignore)
+docker volume create ng-video-cache
+docker run ... -v ng-video-cache:/app/cache ...
+```
+
+## Docker Secrets (API-ключ)
+
+API-ключ читается из `/run/secrets/ai_api_key` внутри контейнера.  
+Два способа передачи:
+
+### Способ 1: Файловый ключ (разработка)
+
+```bash
+# Создать файл ключа (исключён из git через .gitignore)
 echo "sk-or-v1-..." > .ai_api_key
 
-# Mount as read-only volume
+# Подключить как read-only том
 docker run --rm \
   -v "$(pwd)/.ai_api_key:/run/secrets/ai_api_key:ro" \
   ... \
   ng-video-process ...
 ```
 
-### Option 2: Docker Swarm secret (production)
+### Способ 2: Docker Swarm secret (продакшен)
 
-**Init Swarm** (if not already):
+**Инициализация Swarm** (если ещё не):
 
 ```bash
 docker swarm init
 ```
 
-**Create the secret:**
+**Создание секрета:**
 
 ```bash
 echo "sk-or-v1-..." | docker secret create ai_api_key -
 ```
 
-**Run as a service:**
+**Запуск как сервис:**
 
 ```bash
 docker service create \
@@ -96,55 +120,60 @@ docker service create \
   --secret ai_api_key \
   --mount type=bind,src=/path/to/input,dst=/app/input,ro \
   --mount type=bind,src=/path/to/output,dst=/app/output \
+  --mount type=volume,src=ng-video-cache,dst=/app/cache \
   ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
 ```
 
-**Or run with `docker run` (single-node Swarm):**
+**Или через `docker run` (одноузловой Swarm):**
 
 ```bash
 docker run --rm \
   --secret ai_api_key \
   -v /path/to/input:/app/input:ro \
   -v /path/to/output:/app/output \
+  -v ng-video-cache:/app/cache \
   ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
 ```
 
-> **Note:** `--secret` only works in Swarm mode. For plain Docker, use the file mount (Option 1).
+> **Примечание:** `--secret` работает только в Swarm-режиме. Для обычного Docker используйте файловый ключ (Способ 1).
 
-**Manage secrets:**
+**Управление секретами:**
 
 ```bash
-docker secret ls                    # list secrets
-docker secret inspect ai_api_key    # inspect metadata (not value)
-docker secret rm ai_api_key         # remove secret
+docker secret ls                    # список секретов
+docker secret inspect ai_api_key    # метаданные (не значение)
+docker secret rm ai_api_key         # удалить секрет
 ```
 
-## AI Providers
+## AI-провайдеры
 
-| Provider | Build arg | Model | Key location |
-|----------|-----------|-------|-------------|
-| OpenRouter | `openrouter` _(default)_ | `google/gemini-2.5-flash` | `/run/secrets/ai_api_key` |
+| Провайдер | Аргумент сборки | Модель | Расположение ключа |
+|-----------|-----------------|-------|-------------------|
+| OpenRouter | `openrouter` _(по умолчанию)_ | `google/gemini-2.5-flash` | `/run/secrets/ai_api_key` |
 | DeepSeek | `deepseek` | `deepseek-chat` | `/run/secrets/ai_api_key` |
 
-Override model via `AI_MODEL` env var:
+Переопределение модели через переменную `AI_MODEL`:
 
 ```bash
 docker run ... -e AI_MODEL=openai/gpt-5.1 ...
 ```
 
-## Scripts (inside Docker)
-- `process_video.sh` – orchestrates the full pipeline.  
-- `fix_srt.py` – AI correction orchestrator (imports provider module).  
-- `ai_openrouter.py` – OpenRouter provider.  
-- `ai_deepseek.py` – DeepSeek provider.
+## Скрипты (внутри Docker)
 
-## Customisation
-- **Language:** set `WHISPER_LANG` env var (default: `ru`).  
-- **Whisper model:** `ggml-base.bin` (~140 MB) – supports multilingual recognition.  
-- **Subtitle style:** edit ffmpeg filters in `process_video.sh`.
+- `process_video.sh` — оркестратор полного конвейера.  
+- `fix_srt.py` — оркестратор AI-исправления (импортирует модуль провайдера).  
+- `ai_openrouter.py` — провайдер OpenRouter.  
+- `ai_deepseek.py` — провайдер DeepSeek.
 
-## License
-MIT – feel free to fork, modify, and use commercially.
+## Настройка
+
+- **Язык:** переменная `WHISPER_LANG` (по умолчанию: `ru`).  
+- **Модель whisper:** `ggml-base.bin` (~140 МБ) — мультиязычная.  
+- **Стиль субтитров:** правка ffmpeg-фильтров в `process_video.sh`.
+
+## Лицензия
+
+MIT — свободное использование, форк и коммерческое применение.
 
 ---
 
