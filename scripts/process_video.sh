@@ -32,6 +32,8 @@ done
 
 INPUT="${INPUT:-/app/input/video.mp4}"
 OUTPUT="${OUTPUT:-/app/output/video_telegram.mp4}"
+OUTPUT_DIR=$(dirname "$OUTPUT")
+OUTPUT_BASE=$(basename "$OUTPUT" .mp4)
 
 CACHE_DIR="${CACHE_DIR:-/app/cache}"
 SUBTITLES_SRT="/app/subtitles/subtitles.srt"
@@ -211,6 +213,22 @@ fi
 # Cleanup temp files (keep cache)
 rm -f "$TMP_ASS"
 [[ -n "${LOGO_PATH:-}" && -f "$LOGO_PATH" ]] && rm -f "$LOGO_PATH"
+
+# --- Save subtitle file alongside output ---
+SRT_OUT="$OUTPUT_DIR/${OUTPUT_BASE}.srt"
+cp "$SUBTITLES_SRT" "$SRT_OUT"
+echo "[*] Subtitles saved: $SRT_OUT"
+
+# --- Render clean video (no subtitles, Telegram-optimized) ---
+CLEAN_OUT="$OUTPUT_DIR/${OUTPUT_BASE}_clean.mp4"
+echo "[*] Rendering clean video (no subtitles, Telegram format)..."
+ffmpeg -y -i "$INPUT" \
+  -c:v libx264 -preset medium -crf 23 \
+  -c:a aac -b:a 128k \
+  -pix_fmt yuv420p \
+  -movflags +faststart \
+  "$CLEAN_OUT" -loglevel error
+echo "[*] Clean video saved: $CLEAN_OUT"
 
 echo "[DONE] Ready: $OUTPUT"
 echo "Size: $(du -h "$OUTPUT" | cut -f1)"
