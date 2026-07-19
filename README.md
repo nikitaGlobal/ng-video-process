@@ -8,7 +8,7 @@ Uses whisper.cpp for speech‑to‑text, AI (OpenRouter / DeepSeek) for spelling
 2. **Step 1** – extract audio → run whisper.cpp → SRT subtitles.  
 3. **Step 2** (optional) – fix spelling & context via AI.  
 4. **Step 3** – convert SRT → ASS (or render directly with SRT).  
-5. **Step 4** – render final video with subtitles (Telegram‑optimized format).
+5. **Step 4** – render final video with subtitles, optional disclaimer text and logo (Telegram‑optimized format).
 
 ## Requirements
 - Docker Engine (>= 20.10)  
@@ -35,7 +35,26 @@ docker run --rm \
   -v "$(pwd)/output:/app/output" \
   -v "$(pwd)/.ai_api_key:/run/secrets/ai_api_key:ro" \
   ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
+
+# Run with AI + disclaimer text + logo overlay
+LOGO_URL="https://camo.githubusercontent.com/.../logo.svg"
+docker run --rm \
+  -v "$(pwd)/input:/app/input:ro" \
+  -v "$(pwd)/output:/app/output" \
+  -v "$(pwd)/.ai_api_key:/run/secrets/ai_api_key:ro" \
+  ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4 \
+  --pretext "Используются автоматические субтитры" \
+  --logo "$LOGO_URL"
 ```
+
+### CLI Arguments
+
+| Argument | Description |
+|----------|-------------|
+| `<input>` | Input video file (required) |
+| `<output>` | Output video file (default: `/app/output/video_telegram.mp4`) |
+| `--pretext "text"` | Disclaimer text shown for first 6 seconds at bottom |
+| `--logo <path\|url>` | Logo overlay — top-right, 15% width. Supports png, svg, jpg, gif. URL will be downloaded automatically. |
 
 ## Docker Secrets (API Key)
 
