@@ -33,6 +33,8 @@ done
 
 INPUT="${INPUT:-/app/input/video.mp4}"
 OUTPUT="${OUTPUT:-/app/output/video_telegram.mp4}"
+
+CACHE_DIR="${CACHE_DIR:-/app/cache}"
 SUBTITLES_SRT="/app/subtitles/subtitles.srt"
 
 WHISP_BIN="${WHISPER_BIN:-/usr/local/bin/whisper-cli}"
@@ -40,24 +42,55 @@ MODEL="${WHISPER_MODEL:-/app/models/ggml-base.bin}"
 LANG="${WHISPER_LANG:-ru}"
 
 STEPS=4
-# Если есть AI API-ключ — добавляем шаг пост-обработки
 AI_KEY_FILE="${AI_API_KEY_FILE:-/run/secrets/ai_api_key}"
 AI_PROVIDER="${AI_PROVIDER:-openrouter}"
 if [[ -f "$AI_KEY_FILE" ]]; then
   STEPS=5
 fi
 
+# --- Кэш: хеш аудиопотока ---
+mkdir -p "$CACHE_DIR"
+# Берём хеш от первого аудиопотока (без перекодирования для скорости)
+AUDIO_HASH=$(ffmpeg -i "$INPUT" -map 0:a:0 -f md5 - 2>/dev/null | tail -1 | awk '{print $NF}')
+CACHED_SRT="$CACHE_DIR/${AUDIO_HASH}.srt"
+
 echo "[1/$STEPS] Извлекаю аудио (16кГц моно)..."
 TMP_WAV=$(mktemp --suffix=.wav)
 ffmpeg -y -i "$INPUT" -ac 1 -ar 16000 "$TMP_WAV" -loglevel error
 
-echo "[2/$STEPS] Распознаю речь (whisper.cpp)..."
-mkdir -p /app/subtitles
-"$WHISP_BIN" -m "$MODEL" -f "$TMP_WAV" -l "$LANG" -osrt -of /app/subtitles/subtitles 2>/dev/null
+if [[ -f "$CACHED_SRT" ]]; then
+  echo "[2/$STEPS] Найдены кэшированные субтитры ($CACHED_SRT)"
+  cp "$CACHED_SRT" "$SUBTITLES_SRT"
+else
+  echo "[2/$STEPS] Распознаю речь (whisper.cpp)..."
+  mkdir -p /app/subtitles
+  "$WHISP_BIN" -m "$MODEL" -f "$TMP_WAV" -l "$LANG" -osrt -of /app/subtitles/subtitles 2>/dev/null
 
-if [[ ! -f "$SUBTITLES_SRT" ]]; then
-  echo "[ERROR] Субтитры не созданы"
-  rm -f "$TMP_WAV"; exit 1
+  if [[ ! -f "$SUBTITLES_SRT" ]]; then
+    echo "[ERROR] Субтитры не созданы"
+    rm -f "$TMP_WAV"; exit 1
+  fi
+  cp "$SUBTITLES_SRT" "$CACHED_SRT"
+fi
+
+# --- Pretext: вставляем в начало SRT ---
+if [[ -n "$PRETEXT" ]]; then
+  echo "[*] Добавляю pretext в начало субтитров..."
+  TMP_SRT=$(mktemp --suffix=.srt)
+  {
+    echo "0"
+    echo "00:00:00,000 --> 00:00:06,000"
+    echo "$PRETEXT"
+    echo ""
+    # Перенумеровываем оставшиеся блоки
+    awk -v RS= -v ORS='\n\n' '{
+      split($0, lines, "\n")
+      if (lines[1] ~ /^[0-9]+$/) lines[1] = lines[1] + 1
+      for (i=1; i<=length(lines); i++) print lines[i]
+      print ""
+    }' "$SUBTITLES_SRT"
+  } > "$TMP_SRT"
+  SUBTITLES_SRT="$TMP_SRT"
 fi
 
 CURRENT_STEP=3
@@ -85,58 +118,64 @@ ffmpeg -y -i "$SUBTITLES_SRT" "$TMP_ASS" -loglevel error 2>/dev/null || {
 # --- Подготовка логотипа ---
 LOGO_PATH=""
 if [[ -n "$LOGO" ]]; then
-  # Если лого — URL, скачиваем
+  TMP_LOGO=$(mktemp --suffix=.png)
   if [[ "$LOGO" =~ ^https?:// ]]; then
-    LOGO_PATH=$(mktemp --suffix=.png)
     echo "[*] Скачиваю логотип..."
-    curl -sL -o "$LOGO_PATH" "$LOGO" || {
+    curl -sL -o "$TMP_LOGO" "$LOGO" || {
       echo "[WARN] Не удалось скачать логотип: $LOGO"
-      LOGO_PATH=""
+      rm -f "$TMP_LOGO"
+      TMP_LOGO=""
     }
   else
-    LOGO_PATH="$LOGO"
+    cp "$LOGO" "$TMP_LOGO" 2>/dev/null || {
+      echo "[WARN] Файл логотипа не найден: $LOGO"
+      rm -f "$TMP_LOGO"
+      TMP_LOGO=""
+    }
+  fi
+
+  if [[ -n "${TMP_LOGO:-}" && -f "$TMP_LOGO" ]]; then
+    # Конвертируем логотип в PNG с ограничением размера
+    LOGO_PATH=$(mktemp --suffix=.png)
+    echo "[*] Нормализую логотип (макс 200px ширина, пропорционально)..."
+    ffmpeg -y -i "$TMP_LOGO" -vf "scale='min(200,iw)':-2" "$LOGO_PATH" -loglevel error 2>/dev/null || {
+      echo "[WARN] Не удалось обработать логотип"
+      rm -f "$LOGO_PATH"
+      LOGO_PATH=""
+    }
+    rm -f "$TMP_LOGO"
   fi
 fi
 
-# Собираем filter_complex
+# Собираем фильтры
 VIDEO_FILTER=""
 NEED_FILTER_COMPLEX=false
 
-# Базовая цепочка: субтитры
 if [[ -n "$TMP_ASS" ]]; then
   SUB_FILTER="ass=$TMP_ASS"
 else
   SUB_FILTER="subtitles=$SUBTITLES_SRT"
 fi
 
-# Если есть pretext или logo — используем filter_complex для слоёв
-if [[ -n "$PRETEXT" || -n "$LOGO_PATH" ]]; then
+if [[ -n "$LOGO_PATH" ]]; then
   NEED_FILTER_COMPLEX=true
 
-  # Получаем размеры видео
   W=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 "$INPUT")
   H=$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$INPUT")
-  LOGO_W=$((W * 15 / 100))  # 15% ширины
 
-  FILTERS="[0:v]${SUB_FILTER}[subbed]"
-
-  if [[ -n "$LOGO_PATH" ]]; then
-    FILTERS="${FILTERS};[subbed][1:v]overlay=${W}-${LOGO_W}-20:20[withlogo]"
-    LAST_STREAM="[withlogo]"
-  else
-    LAST_STREAM="[subbed]"
+  # Размер логотипа: 15% ширины, но не более 200px
+  LOGO_SIZE=$((W * 15 / 100))
+  if [[ $LOGO_SIZE -gt 200 ]]; then
+    LOGO_SIZE=200
   fi
 
-  if [[ -n "$PRETEXT" ]]; then
-    # Экранируем кавычки и двоеточия для drawtext
-    SAFE_TEXT=$(echo "$PRETEXT" | sed "s/:/\\\\:/g; s/'/\\\\\\\\\\'/g")
-    FILTERS="${FILTERS};${LAST_STREAM}drawtext=text='${SAFE_TEXT}':fontcolor=white@0.8:fontsize=h/20:box=1:boxcolor=black@0.5:boxborderw=10:x=(w-text_w)/2:y=h-th-60:enable='between(t,0,6)'[out]"
-    LAST_STREAM="[out]"
-  else
-    FILTERS="${FILTERS};${LAST_STREAM}copy[out]"
-  fi
+  X_OFFSET=$((W - LOGO_SIZE - 20))
+  Y_OFFSET=20
+
+  # Цепочка: видео → субтитры → логотип
+  FILTERS="[0:v]${SUB_FILTER}[subbed];"
+  FILTERS="${FILTERS}[subbed][1:v]overlay=${X_OFFSET}:${Y_OFFSET}[out]"
 else
-  # Только субтитры, без фильтр-комплекса
   VIDEO_FILTER="$SUB_FILTER"
 fi
 
@@ -166,11 +205,10 @@ else
     "$OUTPUT" -loglevel error
 fi
 
-rm -f "$TMP_WAV" "$TMP_ASS" ${LOGO_PATH:+""}
-# Удаляем скачанный логотип, если он временный
-if [[ "$LOGO" =~ ^https?:// && -n "${LOGO_PATH:-}" ]]; then
-  rm -f "$LOGO_PATH"
-fi
+# Очистка
+rm -f "$TMP_WAV" "$TMP_ASS"
+[[ -n "${LOGO_PATH:-}" && -f "$LOGO_PATH" ]] && rm -f "$LOGO_PATH"
 
 echo "[DONE] Готово: $OUTPUT"
 echo "Размер: $(du -h "$OUTPUT" | cut -f1)"
+echo "Кэш: $(du -sh "$CACHE_DIR" 2>/dev/null | cut -f1 || echo "пусто")"

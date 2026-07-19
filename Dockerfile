@@ -15,7 +15,7 @@ WORKDIR /app
 COPY scripts/ /app/scripts/
 RUN chmod +x /app/scripts/*.sh /app/scripts/*.py
 
-RUN mkdir -p /app/models /app/subtitles /app/input /app/output
+RUN mkdir -p /app/models /app/subtitles /app/input /app/output /app/cache
 
 # Whisper model
 ENV WHISPER_MODEL=/app/models/ggml-base.bin
