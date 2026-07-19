@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# process_video.sh – полный конвейер: аудио→транскрипция→субтитры→видео
-# Использование:
-#   process_video.sh <input_video> [output_video] [--pretext "текст"] [--logo logo.png]
+# process_video.sh – full pipeline: audio → transcription → subtitles → video
+# Usage:
+#   process_video.sh <input_video> [output_video] [--pretext "text"] [--logo logo.png]
 
 set -euo pipefail
 
@@ -10,7 +10,6 @@ OUTPUT=""
 PRETEXT=""
 LOGO=""
 
-# Парсинг аргументов
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --pretext)
@@ -48,41 +47,48 @@ if [[ -f "$AI_KEY_FILE" ]]; then
   STEPS=5
 fi
 
-# --- Кэш: хеш аудиопотока ---
+# --- Cache by audio stream hash ---
 mkdir -p "$CACHE_DIR"
-# Берём хеш от первого аудиопотока (без перекодирования для скорости)
 AUDIO_HASH=$(ffmpeg -i "$INPUT" -map 0:a:0 -f md5 - 2>/dev/null | tail -1 | awk '{print $NF}')
+CACHED_WAV="$CACHE_DIR/${AUDIO_HASH}.wav"
 CACHED_SRT="$CACHE_DIR/${AUDIO_HASH}.srt"
 
-echo "[1/$STEPS] Извлекаю аудио (16кГц моно)..."
-TMP_WAV=$(mktemp --suffix=.wav)
-ffmpeg -y -i "$INPUT" -ac 1 -ar 16000 "$TMP_WAV" -loglevel error
+# Step 1: extract audio (or use cache)
+if [[ -f "$CACHED_WAV" ]]; then
+  echo "[1/$STEPS] Found cached audio ($CACHED_WAV)"
+  TMP_WAV="$CACHED_WAV"
+else
+  echo "[1/$STEPS] Extracting audio (16kHz mono)..."
+  TMP_WAV=$(mktemp --suffix=.wav)
+  ffmpeg -y -i "$INPUT" -ac 1 -ar 16000 "$TMP_WAV" -loglevel error
+  cp "$TMP_WAV" "$CACHED_WAV"
+fi
 
+# Step 2: transcribe (or use cache)
 if [[ -f "$CACHED_SRT" ]]; then
-  echo "[2/$STEPS] Найдены кэшированные субтитры ($CACHED_SRT)"
+  echo "[2/$STEPS] Found cached subtitles ($CACHED_SRT)"
   cp "$CACHED_SRT" "$SUBTITLES_SRT"
 else
-  echo "[2/$STEPS] Распознаю речь (whisper.cpp)..."
+  echo "[2/$STEPS] Transcribing speech (whisper.cpp)..."
   mkdir -p /app/subtitles
   "$WHISP_BIN" -m "$MODEL" -f "$TMP_WAV" -l "$LANG" -osrt -of /app/subtitles/subtitles 2>/dev/null
 
   if [[ ! -f "$SUBTITLES_SRT" ]]; then
-    echo "[ERROR] Субтитры не созданы"
-    rm -f "$TMP_WAV"; exit 1
+    echo "[ERROR] Subtitles not created"
+    exit 1
   fi
   cp "$SUBTITLES_SRT" "$CACHED_SRT"
 fi
 
-# --- Pretext: вставляем в начало SRT ---
+# --- Pretext: insert as first SRT block ---
 if [[ -n "$PRETEXT" ]]; then
-  echo "[*] Добавляю pretext в начало субтитров..."
+  echo "[*] Adding pretext to subtitles..."
   TMP_SRT=$(mktemp --suffix=.srt)
   {
     echo "0"
     echo "00:00:00,000 --> 00:00:06,000"
     echo "$PRETEXT"
     echo ""
-    # Перенумеровываем оставшиеся блоки
     awk -v RS= -v ORS='\n\n' '{
       split($0, lines, "\n")
       if (lines[1] ~ /^[0-9]+$/) lines[1] = lines[1] + 1
@@ -95,11 +101,11 @@ fi
 
 CURRENT_STEP=3
 if [[ -f "$AI_KEY_FILE" ]]; then
-  echo "[3/$STEPS] Исправляю орфографию и контекст ($AI_PROVIDER)..."
+  echo "[3/$STEPS] Fixing spelling & context ($AI_PROVIDER)..."
   FIXED_SRT="/app/subtitles/subtitles_fixed.srt"
   AI_API_KEY_FILE="$AI_KEY_FILE" AI_PROVIDER="$AI_PROVIDER" \
     python3 /app/scripts/fix_srt.py "$SUBTITLES_SRT" "$FIXED_SRT" || {
-    echo "[WARN] Исправление не удалось, использую исходные субтитры"
+    echo "[WARN] AI fix failed, using original subtitles"
   }
   if [[ -f "$FIXED_SRT" ]]; then
     SUBTITLES_SRT="$FIXED_SRT"
@@ -107,39 +113,38 @@ if [[ -f "$AI_KEY_FILE" ]]; then
   CURRENT_STEP=4
 fi
 
-echo "[$CURRENT_STEP/$STEPS] Конвертирую SRT в ASS..."
+echo "[$CURRENT_STEP/$STEPS] Converting SRT to ASS..."
 TMP_ASS=$(mktemp --suffix=.ass)
 ffmpeg -y -i "$SUBTITLES_SRT" "$TMP_ASS" -loglevel error 2>/dev/null || {
-  echo "[WARN] Конвертация SRT→ASS не удалась. Рендерю напрямую с SRT."
+  echo "[WARN] SRT->ASS conversion failed, using SRT directly."
   rm -f "$TMP_ASS"
   TMP_ASS=""
 }
 
-# --- Подготовка логотипа ---
+# --- Logo preparation ---
 LOGO_PATH=""
 if [[ -n "$LOGO" ]]; then
   TMP_LOGO=$(mktemp --suffix=.png)
   if [[ "$LOGO" =~ ^https?:// ]]; then
-    echo "[*] Скачиваю логотип..."
+    echo "[*] Downloading logo..."
     curl -sL -o "$TMP_LOGO" "$LOGO" || {
-      echo "[WARN] Не удалось скачать логотип: $LOGO"
+      echo "[WARN] Failed to download logo: $LOGO"
       rm -f "$TMP_LOGO"
       TMP_LOGO=""
     }
   else
     cp "$LOGO" "$TMP_LOGO" 2>/dev/null || {
-      echo "[WARN] Файл логотипа не найден: $LOGO"
+      echo "[WARN] Logo file not found: $LOGO"
       rm -f "$TMP_LOGO"
       TMP_LOGO=""
     }
   fi
 
   if [[ -n "${TMP_LOGO:-}" && -f "$TMP_LOGO" ]]; then
-    # Конвертируем логотип в PNG с ограничением размера
     LOGO_PATH=$(mktemp --suffix=.png)
-    echo "[*] Нормализую логотип (макс 200px ширина, пропорционально)..."
+    echo "[*] Normalizing logo (max 200px width, proportional)..."
     ffmpeg -y -i "$TMP_LOGO" -vf "scale='min(200,iw)':-2" "$LOGO_PATH" -loglevel error 2>/dev/null || {
-      echo "[WARN] Не удалось обработать логотип"
+      echo "[WARN] Failed to process logo"
       rm -f "$LOGO_PATH"
       LOGO_PATH=""
     }
@@ -147,7 +152,7 @@ if [[ -n "$LOGO" ]]; then
   fi
 fi
 
-# Собираем фильтры
+# --- Build ffmpeg filters ---
 VIDEO_FILTER=""
 NEED_FILTER_COMPLEX=false
 
@@ -163,7 +168,6 @@ if [[ -n "$LOGO_PATH" ]]; then
   W=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 "$INPUT")
   H=$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$INPUT")
 
-  # Размер логотипа: 15% ширины, но не более 200px
   LOGO_SIZE=$((W * 15 / 100))
   if [[ $LOGO_SIZE -gt 200 ]]; then
     LOGO_SIZE=200
@@ -172,7 +176,6 @@ if [[ -n "$LOGO_PATH" ]]; then
   X_OFFSET=$((W - LOGO_SIZE - 20))
   Y_OFFSET=20
 
-  # Цепочка: видео → субтитры → логотип
   FILTERS="[0:v]${SUB_FILTER}[subbed];"
   FILTERS="${FILTERS}[subbed][1:v]overlay=${X_OFFSET}:${Y_OFFSET}[out]"
 else
@@ -180,7 +183,7 @@ else
 fi
 
 FINAL_STEP=$((CURRENT_STEP + 1))
-echo "[$FINAL_STEP/$STEPS] Рендерю видео с субтитрами (Telegram-формат)..."
+echo "[$FINAL_STEP/$STEPS] Rendering video with subtitles (Telegram format)..."
 
 FFMPEG_INPUTS=(-i "$INPUT")
 if [[ -n "$LOGO_PATH" ]]; then
@@ -205,10 +208,10 @@ else
     "$OUTPUT" -loglevel error
 fi
 
-# Очистка
-rm -f "$TMP_WAV" "$TMP_ASS"
+# Cleanup temp files (keep cache)
+rm -f "$TMP_ASS"
 [[ -n "${LOGO_PATH:-}" && -f "$LOGO_PATH" ]] && rm -f "$LOGO_PATH"
 
-echo "[DONE] Готово: $OUTPUT"
-echo "Размер: $(du -h "$OUTPUT" | cut -f1)"
-echo "Кэш: $(du -sh "$CACHE_DIR" 2>/dev/null | cut -f1 || echo "пусто")"
+echo "[DONE] Ready: $OUTPUT"
+echo "Size: $(du -h "$OUTPUT" | cut -f1)"
+echo "Cache: $(du -sh "$CACHE_DIR" 2>/dev/null | cut -f1 || echo "empty")"
