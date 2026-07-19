@@ -9,49 +9,69 @@ OUTPUT="${2:-/app/output/video_telegram.mp4}"
 SUBTITLES_SRT="/app/subtitles/subtitles.srt"
 
 WHISP_BIN="${WHISPER_BIN:-/usr/local/bin/whisper-cli}"
-MODEL="${WHISPER_MODEL:-/app/models/ggml-base-multi.bin}"
+MODEL="${WHISPER_MODEL:-/app/models/ggml-base.bin}"
+LANG="${WHISPER_LANG:-ru}"
 
-echo "[1/4] Извлекаю аудио (16кГц моно)..."
+STEPS=4
+# Если есть AI API-ключ — добавляем шаг пост-обработки
+AI_KEY_FILE="${AI_API_KEY_FILE:-/run/secrets/ai_api_key}"
+AI_PROVIDER="${AI_PROVIDER:-openrouter}"
+if [[ -f "$AI_KEY_FILE" ]]; then
+  STEPS=5
+fi
+
+echo "[1/$STEPS] Извлекаю аудио (16кГц моно)..."
 TMP_WAV=$(mktemp --suffix=.wav)
 ffmpeg -y -i "$INPUT" -ac 1 -ar 16000 "$TMP_WAV" -loglevel error
 
-echo "[2/4] Распознаю речь (whisper.cpp)..."
+echo "[2/$STEPS] Распознаю речь (whisper.cpp)..."
 mkdir -p /app/subtitles
-"$WHISP_BIN" -m "$MODEL" -f "$TMP_WAV" -osrt -of /app/subtitles/subtitles 2>/dev/null
+"$WHISP_BIN" -m "$MODEL" -f "$TMP_WAV" -l "$LANG" -osrt -of /app/subtitles/subtitles 2>/dev/null
 
 if [[ ! -f "$SUBTITLES_SRT" ]]; then
   echo "[ERROR] Субтитры не созданы"
   rm -f "$TMP_WAV"; exit 1
 fi
 
-echo "[3/4] Конвертирую субтитры в ASS (нейтральный деловой стиль)..."
+CURRENT_STEP=3
+if [[ -f "$AI_KEY_FILE" ]]; then
+  echo "[3/$STEPS] Исправляю орфографию и контекст ($AI_PROVIDER)..."
+  FIXED_SRT="/app/subtitles/subtitles_fixed.srt"
+  AI_API_KEY_FILE="$AI_KEY_FILE" AI_PROVIDER="$AI_PROVIDER" \
+    python3 /app/scripts/fix_srt.py "$SUBTITLES_SRT" "$FIXED_SRT" || {
+    echo "[WARN] Исправление не удалось, использую исходные субтитры"
+  }
+  if [[ -f "$FIXED_SRT" ]]; then
+    SUBTITLES_SRT="$FIXED_SRT"
+  fi
+  CURRENT_STEP=4
+fi
+
+echo "[$CURRENT_STEP/$STEPS] Конвертирую SRT в ASS..."
 TMP_ASS=$(mktemp --suffix=.ass)
-ffmpeg -y -i "$SUBTITLES_SRT" -vf "subtitles=$SUBTITLES_SRT" -f ass "$TMP_ASS" -loglevel error 2>/dev/null || {
-  # Если конвертация не вышла — создаём ASS с форматированием вручную
-  echo "[WARN] Прямая конвертация не удалась, создаю ASS вручную"
-  cat > "$TMP_ASS" << 'ASS'
-[Script Info]
-ScriptType: v4.00+
-PlayResX: 854
-PlayResY: 480
-ScaledBorderAndShadow: yes
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Sub, Arial, 14, &H00FFFFFF, &H000000FF, &H80000000, &H40000000, 0, 0, 0, 0, 100, 100, 0, 0, 1, 2, 1, 2, 20, 20, 10, 1
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-ASS
+ffmpeg -y -i "$SUBTITLES_SRT" "$TMP_ASS" -loglevel error 2>/dev/null || {
+  echo "[WARN] Конвертация SRT→ASS не удалась. Рендерю напрямую с SRT."
+  rm -f "$TMP_ASS"
+  TMP_ASS=""
 }
 
-echo "[4/4] Рендерю видео с субтитрами (Telegram-формат)..."
-ffmpeg -y -i "$INPUT" -vf "ass=$TMP_ASS" \
-  -c:v libx264 -preset medium -crf 23 \
-  -c:a aac -b:a 128k \
-  -pix_fmt yuv420p \
-  -movflags +faststart \
-  "$OUTPUT" -loglevel error
+FINAL_STEP=$((CURRENT_STEP + 1))
+echo "[$FINAL_STEP/$STEPS] Рендерю видео с субтитрами (Telegram-формат)..."
+if [[ -n "$TMP_ASS" ]]; then
+  ffmpeg -y -i "$INPUT" -vf "ass=$TMP_ASS" \
+    -c:v libx264 -preset medium -crf 23 \
+    -c:a aac -b:a 128k \
+    -pix_fmt yuv420p \
+    -movflags +faststart \
+    "$OUTPUT" -loglevel error
+else
+  ffmpeg -y -i "$INPUT" -vf "subtitles=$SUBTITLES_SRT" \
+    -c:v libx264 -preset medium -crf 23 \
+    -c:a aac -b:a 128k \
+    -pix_fmt yuv420p \
+    -movflags +faststart \
+    "$OUTPUT" -loglevel error
+fi
 
 rm -f "$TMP_WAV" "$TMP_ASS"
 echo "[DONE] Готово: $OUTPUT"

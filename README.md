@@ -1,44 +1,128 @@
 # ng-video-process
 
 A Dockerized toolchain for processing videos and generating subtitles for Telegram.  
-Uses whisper.cpp for speech‑to‑text and ffmpeg for video handling.
+Uses whisper.cpp for speech‑to‑text, AI (OpenRouter / DeepSeek) for spelling/context correction, and ffmpeg for video handling.
 
 ## Overview
 1. **Input** – any video file (e.g. downloaded from YouTube).  
-2. **Step 1** – extract audio → run whisper.cpp → plain transcript.  
-3. **Step 2** – convert transcript → SRT/VTT subtitles.  
-4. **Step 3** – render final video with subtitles (Telegram‑optimized format).
+2. **Step 1** – extract audio → run whisper.cpp → SRT subtitles.  
+3. **Step 2** (optional) – fix spelling & context via AI.  
+4. **Step 3** – convert SRT → ASS (or render directly with SRT).  
+5. **Step 4** – render final video with subtitles (Telegram‑optimized format).
 
 ## Requirements
 - Docker Engine (>= 20.10)  
-- `git` (for cloning whisper.cpp)  
-- `ffmpeg` (bundled inside the Docker image)  
+- API key for AI provider (OpenRouter or DeepSeek)
 
 ## Quick Start
 
 ```bash
-# Build the image
+# Build with OpenRouter (default)
 docker build -t ng-video-process .
 
-# Run on a video (replace paths as needed)
+# Build with DeepSeek
+docker build --build-arg AI_PROVIDER=deepseek -t ng-video-process .
+
+# Run without AI correction
 docker run --rm \
   -v "$(pwd)/input:/app/input:ro" \
   -v "$(pwd)/output:/app/output" \
   ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
+
+# Run with AI correction (file mount)
+docker run --rm \
+  -v "$(pwd)/input:/app/input:ro" \
+  -v "$(pwd)/output:/app/output" \
+  -v "$(pwd)/.ai_api_key:/run/secrets/ai_api_key:ro" \
+  ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
 ```
 
-The resulting `output/video_telegram.mp4` is ready for upload to Telegram with embedded subtitles.
+## Docker Secrets (API Key)
+
+The AI API key is read from `/run/secrets/ai_api_key` inside the container.  
+You can provide it in two ways:
+
+### Option 1: File mount (development)
+
+```bash
+# Create key file (excluded from git via .gitignore)
+echo "sk-or-v1-..." > .ai_api_key
+
+# Mount as read-only volume
+docker run --rm \
+  -v "$(pwd)/.ai_api_key:/run/secrets/ai_api_key:ro" \
+  ... \
+  ng-video-process ...
+```
+
+### Option 2: Docker Swarm secret (production)
+
+**Init Swarm** (if not already):
+
+```bash
+docker swarm init
+```
+
+**Create the secret:**
+
+```bash
+echo "sk-or-v1-..." | docker secret create ai_api_key -
+```
+
+**Run as a service:**
+
+```bash
+docker service create \
+  --name ng-video-process \
+  --secret ai_api_key \
+  --mount type=bind,src=/path/to/input,dst=/app/input,ro \
+  --mount type=bind,src=/path/to/output,dst=/app/output \
+  ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
+```
+
+**Or run with `docker run` (single-node Swarm):**
+
+```bash
+docker run --rm \
+  --secret ai_api_key \
+  -v /path/to/input:/app/input:ro \
+  -v /path/to/output:/app/output \
+  ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
+```
+
+> **Note:** `--secret` only works in Swarm mode. For plain Docker, use the file mount (Option 1).
+
+**Manage secrets:**
+
+```bash
+docker secret ls                    # list secrets
+docker secret inspect ai_api_key    # inspect metadata (not value)
+docker secret rm ai_api_key         # remove secret
+```
+
+## AI Providers
+
+| Provider | Build arg | Model | Key location |
+|----------|-----------|-------|-------------|
+| OpenRouter | `openrouter` _(default)_ | `google/gemini-2.5-flash` | `/run/secrets/ai_api_key` |
+| DeepSeek | `deepseek` | `deepseek-chat` | `/run/secrets/ai_api_key` |
+
+Override model via `AI_MODEL` env var:
+
+```bash
+docker run ... -e AI_MODEL=openai/gpt-5.1 ...
+```
 
 ## Scripts (inside Docker)
 - `process_video.sh` – orchestrates the full pipeline.  
-- `transcribe.sh` – extracts audio and runs whisper.cpp.  
-- `transcribe.sh` → produces plain text; `subrip.py` (optional) converts to SRT.  
+- `fix_srt.py` – AI correction orchestrator (imports provider module).  
+- `ai_openrouter.py` – OpenRouter provider.  
+- `ai_deepseek.py` – DeepSeek provider.
 
 ## Customisation
-- Model file: `ggml-base-multi.bin` (~140 MB) – supports Russian & English.  
-- Subtitle style can be edited in `transcribe.sh` (font, size, colour).  
-- For other languages replace the model with an appropriate `ggml‑*.bin`.
+- **Language:** set `WHISPER_LANG` env var (default: `ru`).  
+- **Whisper model:** `ggml-base.bin` (~140 MB) – supports multilingual recognition.  
+- **Subtitle style:** edit ffmpeg filters in `process_video.sh`.
 
 ## License
 MIT – feel free to fork, modify, and use commercially.
-
