@@ -14,9 +14,40 @@ Docker-конвейер для обработки видео и генераци
 ## Требования
 
 - Docker Engine (>= 20.10)  
-- API-ключ AI-провайдера (OpenRouter или DeepSeek)
+- API-ключ AI-провайдера (OpenRouter или DeepSeek) — опционально
 
 ## Быстрый старт
+
+```bash
+# Сборка и запуск одной командой
+./run.sh video.mp4
+
+# С текстом-предупреждением и логотипом
+./run.sh video.mp4 out.mp4 \
+  --pretext "Используются автоматические субтитры" \
+  --logo https://example.com/logo.svg
+
+# Без AI-исправления
+./run.sh video.mp4 --no-ai
+
+# Без кэша (полная обработка с нуля)
+./run.sh video.mp4 --no-cache
+```
+
+Скрипт `run.sh` автоматически соберёт образ, подключит AI-ключ из `.ai_api_key` и кэш-том `ng-video-cache`.
+
+## Аргументы run.sh
+
+| Аргумент | Описание |
+|----------|----------|
+| `<input>` | Входной видеофайл (обязательный) |
+| `<output>` | Выходной видеофайл (по умолчанию: `<input_dir>/video_telegram.mp4`) |
+| `--pretext "текст"` | Предупреждение, показывается первые 6 секунд в начале видео |
+| `--logo <путь\|url>` | Наложение логотипа — правый верхний угол. Поддерживает png, svg, jpg, gif. URL скачивается автоматически. |
+| `--no-ai` | Отключить AI-исправление субтитров |
+| `--no-cache` | Отключить кэширование |
+
+## Ручной запуск через docker
 
 ```bash
 # Сборка с OpenRouter (по умолчанию)
@@ -31,14 +62,7 @@ docker run --rm \
   -v "$(pwd)/output:/app/output" \
   ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
 
-# Запуск с AI-исправлением (файловый ключ)
-docker run --rm \
-  -v "$(pwd)/input:/app/input:ro" \
-  -v "$(pwd)/output:/app/output" \
-  -v "$(pwd)/.ai_api_key:/run/secrets/ai_api_key:ro" \
-  ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
-
-# Запуск с AI + текстом-предупреждением + логотипом + кэшем
+# Запуск с AI + текстом + логотипом + кэшем
 LOGO_URL="https://camo.githubusercontent.com/.../logo.svg"
 docker run --rm \
   -v "$(pwd)/input:/app/input:ro" \
@@ -50,30 +74,21 @@ docker run --rm \
   --logo "$LOGO_URL"
 ```
 
-## Аргументы командной строки
-
-| Аргумент | Описание |
-|----------|----------|
-| `<input>` | Входной видеофайл (обязательный) |
-| `<output>` | Выходной видеофайл (по умолчанию: `/app/output/video_telegram.mp4`) |
-| `--pretext "текст"` | Предупреждение, показывается первые 6 секунд в начале видео |
-| `--logo <путь\|url>` | Наложение логотипа — правый верхний угол. Поддерживает png, svg, jpg, gif. URL скачивается автоматически. |
-
 ## Выходные файлы
 
 После обработки в выходной директории создаются три файла:
 
 | Файл | Описание |
 |------|----------|
-| `video_telegram.mp4` | Видео с субтитрами и логотипом (если задан) |
-| `video_telegram_clean.mp4` | Чистое видео без субтитров (Telegram-формат) |
-| `video_telegram.srt` | Файл субтитров |
+| `<output>` | Видео с субтитрами и логотипом (если задан) |
+| `<output>_clean.mp4` | Чистое видео без субтитров (Telegram-формат) |
+| `<output>.srt` | Файл субтитров |
 
 ## Кэширование
 
 Кэш хранится по MD5-хешу аудиопотока. При повторном запуске того же видео whisper и извлечение аудио пропускаются.
 
-Чтобы кэш сохранялся между запусками, подключите volume:
+Кэш-том `ng-video-cache` создаётся и подключается автоматически при запуске через `run.sh`. Для ручного запуска:
 
 ```bash
 docker volume create ng-video-cache
@@ -91,11 +106,8 @@ API-ключ читается из `/run/secrets/ai_api_key` внутри кон
 # Создать файл ключа (исключён из git через .gitignore)
 echo "sk-or-v1-..." > .ai_api_key
 
-# Подключить как read-only том
-docker run --rm \
-  -v "$(pwd)/.ai_api_key:/run/secrets/ai_api_key:ro" \
-  ... \
-  ng-video-process ...
+# run.sh подхватит его автоматически
+./run.sh video.mp4
 ```
 
 ### Способ 2: Docker Swarm secret (продакшен)
@@ -124,17 +136,6 @@ docker service create \
   ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
 ```
 
-**Или через `docker run` (одноузловой Swarm):**
-
-```bash
-docker run --rm \
-  --secret ai_api_key \
-  -v /path/to/input:/app/input:ro \
-  -v /path/to/output:/app/output \
-  -v ng-video-cache:/app/cache \
-  ng-video-process /app/input/video.mp4 /app/output/video_telegram.mp4
-```
-
 > **Примечание:** `--secret` работает только в Swarm-режиме. Для обычного Docker используйте файловый ключ (Способ 1).
 
 **Управление секретами:**
@@ -158,9 +159,10 @@ docker secret rm ai_api_key         # удалить секрет
 docker run ... -e AI_MODEL=openai/gpt-5.1 ...
 ```
 
-## Скрипты (внутри Docker)
+## Скрипты
 
-- `process_video.sh` — оркестратор полного конвейера.  
+- `run.sh` — обёртка для запуска (сборка + docker run).  
+- `process_video.sh` — оркестратор полного конвейера (внутри Docker).  
 - `fix_srt.py` — оркестратор AI-исправления (импортирует модуль провайдера).  
 - `ai_openrouter.py` — провайдер OpenRouter.  
 - `ai_deepseek.py` — провайдер DeepSeek.
