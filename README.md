@@ -149,7 +149,7 @@ docker secret rm ai_api_key         # удалить секрет
 
 | Провайдер | Аргумент сборки | Модель | Расположение ключа |
 |-----------|-----------------|-------|-------------------|
-| OpenRouter | `openrouter` _(по умолчанию)_ | `google/gemini-2.5-flash` | `/run/secrets/ai_api_key` |
+| OpenRouter | `openrouter` _(по умолчанию)_ | `openrouter/free` | `/run/secrets/ai_api_key` |
 | DeepSeek | `deepseek` | `deepseek-chat` | `/run/secrets/ai_api_key` |
 
 Переопределение модели через переменную `AI_MODEL`:

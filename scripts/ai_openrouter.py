@@ -6,7 +6,7 @@ import sys
 import urllib.request
 
 
-def fix(api_key: str, srt_text: str, model: str = "google/gemini-2.5-flash") -> str:
+def fix(api_key: str, srt_text: str, model: str = "openrouter/free") -> str:
     prompt = (
         "Ты — редактор субтитров. Ниже SRT-файл, полученный через автоматическое "
         "распознавание речи (whisper). В тексте возможны ошибки распознавания: "
