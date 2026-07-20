@@ -123,6 +123,14 @@ ffmpeg -y -i "$SUBTITLES_SRT" "$TMP_ASS" -loglevel error 2>/dev/null || {
   TMP_ASS=""
 }
 
+# Подгоняем стиль ASS: шрифт 16 (на 20% меньше дефолтных ~20), серая полупрозрачная подложка
+if [[ -n "$TMP_ASS" && -f "$TMP_ASS" ]]; then
+  sed -i 's/Fontsize=[0-9]\+/Fontsize=16/' "$TMP_ASS"
+  sed -i 's/Outline=[0-9]\+/Outline=1/' "$TMP_ASS"
+  sed -i 's/Shadow=[0-9]\+/Shadow=0/' "$TMP_ASS"
+  sed -i 's/BackColour=&H[0-9a-fA-F]\+/BackColour=\&H80000000/' "$TMP_ASS"
+fi
+
 # --- Подготовка логотипа ---
 LOGO_PATH=""
 if [[ -n "$LOGO" ]]; then
@@ -161,7 +169,7 @@ NEED_FILTER_COMPLEX=false
 if [[ -n "$TMP_ASS" ]]; then
   SUB_FILTER="ass=$TMP_ASS"
 else
-  SUB_FILTER="subtitles=$SUBTITLES_SRT"
+  SUB_FILTER="subtitles=$SUBTITLES_SRT:force_style='FontSize=16,BackColour=&H80000000,Outline=0,Shadow=0'"
 fi
 
 if [[ -n "$LOGO_PATH" ]]; then
