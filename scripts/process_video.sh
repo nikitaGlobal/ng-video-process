@@ -193,8 +193,8 @@ if [[ -n "$LOGO_PATH" ]]; then
 fi
 
 FFMPEG_ARGS=(
-  -c:v libx264 -preset medium -crf 23
-  -c:a aac -b:a 128k
+  -c:v libx264 -preset medium -crf 18
+  -c:a aac -b:a 192k
   -pix_fmt yuv420p
   -movflags +faststart
 )
@@ -223,8 +223,8 @@ echo "[*] Субтитры сохранены: $SRT_OUT"
 CLEAN_OUT="$OUTPUT_DIR/${OUTPUT_BASE}_clean.mp4"
 echo "[*] Рендерю чистое видео (без субтитров, Telegram-формат)..."
 ffmpeg -y -i "$INPUT" \
-  -c:v libx264 -preset medium -crf 23 \
-  -c:a aac -b:a 128k \
+  -c:v libx264 -preset medium -crf 18 \
+  -c:a aac -b:a 192k \
   -pix_fmt yuv420p \
   -movflags +faststart \
   "$CLEAN_OUT" -loglevel error
