@@ -44,7 +44,7 @@ LANG="${WHISPER_LANG:-ru}"
 
 STEPS=4
 AI_KEY_FILE="${AI_API_KEY_FILE:-/run/secrets/ai_api_key}"
-AI_PROVIDER="${AI_PROVIDER:-openrouter}"
+AI_PROVIDER="${AI_PROVIDER:-deepseek}"
 if [[ -f "$AI_KEY_FILE" ]]; then
   STEPS=5
 fi

@@ -38,7 +38,7 @@ def main():
         return
 
     api_key = load_api_key()
-    provider_name = os.environ.get("AI_PROVIDER", "openrouter")
+    provider_name = os.environ.get("AI_PROVIDER", "deepseek")
     provider = importlib.import_module(f"ai_{provider_name}")
 
     max_chars = 60000

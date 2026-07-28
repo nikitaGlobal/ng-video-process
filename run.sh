@@ -73,6 +73,7 @@ CONTAINER_INPUT="/app/input/$INPUT_NAME"
 CONTAINER_OUTPUT="/app/output/$OUTPUT_NAME"
 
 DOCKER_CMD=(docker run --rm
+  -e AI_PROVIDER=deepseek
   -v "$INPUT_DIR:/app/input:ro"
   -v "$OUTPUT_DIR:/app/output"
 )

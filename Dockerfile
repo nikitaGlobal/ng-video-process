@@ -21,8 +21,8 @@ RUN mkdir -p /app/models /app/subtitles /app/input /app/output /app/cache
 ENV WHISPER_MODEL=/app/models/ggml-base.bin
 RUN curl -L -o "$WHISPER_MODEL" "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"
 
-# AI provider selection: openrouter (default) or deepseek
-ARG AI_PROVIDER=openrouter
+# AI provider selection: deepseek (default) or openrouter
+ARG AI_PROVIDER=deepseek
 ENV AI_PROVIDER=${AI_PROVIDER}
 
 ENTRYPOINT ["/app/scripts/process_video.sh"]
