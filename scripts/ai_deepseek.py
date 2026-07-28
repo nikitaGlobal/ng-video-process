@@ -6,20 +6,7 @@ import sys
 import urllib.request
 
 
-def fix(api_key: str, srt_text: str, model: str = "deepseek-chat") -> str:
-    prompt = (
-        "Ты — редактор субтитров. Ниже SRT-файл, полученный через автоматическое "
-        "распознавание речи (whisper). В тексте возможны ошибки распознавания: "
-        "искажённые имена собственные, опечатки, орфографические ошибки, "
-        "несогласованные окончания, неправильно распознанные термины.\n\n"
-        "Исправь ВСЕ ошибки, опираясь на контекст и здравый смысл. "
-        "НЕ меняй таймкоды. НЕ меняй нумерацию блоков. "
-        "НЕ удаляй и НЕ добавляй блоки. "
-        "Верни ИСПРАВЛЕННЫЙ SRT целиком, в точно таком же формате. "
-        "Никаких пояснений до или после.\n\n"
-        + srt_text
-    )
-
+def _ask(api_key: str, prompt: str, model: str = "deepseek-chat") -> str:
     url = os.environ.get("AI_API_URL", "https://api.deepseek.com/v1/chat/completions")
     body = json.dumps({
         "model": model,
@@ -36,3 +23,23 @@ def fix(api_key: str, srt_text: str, model: str = "deepseek-chat") -> str:
         data = json.loads(resp.read())
 
     return data["choices"][0]["message"]["content"].strip()
+
+
+def fix(api_key: str, srt_text: str, model: str = "deepseek-chat") -> str:
+    prompt = (
+        "Ты — редактор субтитров. Ниже SRT-файл, полученный через автоматическое "
+        "распознавание речи (whisper). В тексте возможны ошибки распознавания: "
+        "искажённые имена собственные, опечатки, орфографические ошибки, "
+        "несогласованные окончания, неправильно распознанные термины.\n\n"
+        "Исправь ВСЕ ошибки, опираясь на контекст и здравый смысл. "
+        "НЕ меняй таймкоды. НЕ меняй нумерацию блоков. "
+        "НЕ удаляй и НЕ добавляй блоки. "
+        "Верни ИСПРАВЛЕННЫЙ SRT целиком, в точно таком же формате. "
+        "Никаких пояснений до или после.\n\n"
+        + srt_text
+    )
+    return _ask(api_key, prompt, model)
+
+
+def translate(api_key: str, prompt: str, model: str = "deepseek-chat") -> str:
+    return _ask(api_key, prompt, model)

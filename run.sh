@@ -36,7 +36,7 @@ while [[ $# -gt 0 ]]; do
       USE_AI=false; shift ;;
     --no-cache)
       USE_CACHE=false; shift ;;
-    --pretext|--logo)
+    --pretext|--logo|--lang-in|--lang-out)
       DOCKER_ARGS+=("$1" "$2"); shift 2 ;;
     -*)
       echo "Неизвестный флаг: $1" >&2; exit 1 ;;

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# process_video.sh – полный конвейер: аудио → транскрипция → субтитры → видео
+# process_video.sh – полный конвейер: аудио → транскрипция → исправление → перевод → субтитры → видео
 # Использование:
 #   process_video.sh <input_video> [output_video] [--pretext "текст"] [--logo logo.png]
+#                    [--lang-in ru] [--lang-out ar]
 
 set -euo pipefail
 
@@ -9,6 +10,8 @@ INPUT=""
 OUTPUT=""
 PRETEXT=""
 LOGO=""
+LANG_IN="${WHISPER_LANG:-ru}"
+LANG_OUT=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -16,6 +19,10 @@ while [[ $# -gt 0 ]]; do
       PRETEXT="$2"; shift 2 ;;
     --logo)
       LOGO="$2"; shift 2 ;;
+    --lang-in)
+      LANG_IN="$2"; shift 2 ;;
+    --lang-out)
+      LANG_OUT="$2"; shift 2 ;;
     -*)
       echo "Неизвестный аргумент: $1" >&2; exit 1 ;;
     *)
@@ -30,6 +37,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+LANG_OUT="${LANG_OUT:-$LANG_IN}"
+
 INPUT="${INPUT:-/app/input/video.mp4}"
 OUTPUT="${OUTPUT:-/app/output/video_telegram.mp4}"
 OUTPUT_DIR=$(dirname "$OUTPUT")
@@ -40,20 +49,23 @@ SUBTITLES_SRT="/app/subtitles/subtitles.srt"
 
 WHISP_BIN="${WHISPER_BIN:-/usr/local/bin/whisper-cli}"
 MODEL="${WHISPER_MODEL:-/app/models/ggml-base.bin}"
-LANG="${WHISPER_LANG:-ru}"
+LANG="$LANG_IN"
 
-STEPS=4
+STEPS=3
 AI_KEY_FILE="${AI_API_KEY_FILE:-/run/secrets/ai_api_key}"
 AI_PROVIDER="${AI_PROVIDER:-deepseek}"
 if [[ -f "$AI_KEY_FILE" ]]; then
-  STEPS=5
+  STEPS=4
+  if [[ "$LANG_IN" != "$LANG_OUT" ]]; then
+    STEPS=5
+  fi
 fi
 
 # --- Кэш по хешу аудиопотока ---
 mkdir -p "$CACHE_DIR"
 AUDIO_HASH=$(ffmpeg -i "$INPUT" -map 0:a:0 -f md5 - 2>/dev/null | tail -1 | awk '{print $NF}')
 CACHED_WAV="$CACHE_DIR/${AUDIO_HASH}.wav"
-CACHED_SRT="$CACHE_DIR/${AUDIO_HASH}.srt"
+CACHED_SRT="$CACHE_DIR/${AUDIO_HASH}_${LANG}.srt"
 
 # Шаг 1: извлечение аудио (или из кэша)
 if [[ -f "$CACHED_WAV" ]]; then
@@ -71,7 +83,7 @@ if [[ -f "$CACHED_SRT" ]]; then
   echo "[2/$STEPS] Найдены кэшированные субтитры ($CACHED_SRT)"
   cp "$CACHED_SRT" "$SUBTITLES_SRT"
 else
-  echo "[2/$STEPS] Распознаю речь (whisper.cpp)..."
+  echo "[2/$STEPS] Распознаю речь (whisper.cpp, язык: $LANG)..."
   mkdir -p /app/subtitles
   "$WHISP_BIN" -m "$MODEL" -f "$TMP_WAV" -l "$LANG" -osrt -of /app/subtitles/subtitles 2>/dev/null
 
@@ -113,6 +125,19 @@ if [[ -f "$AI_KEY_FILE" ]]; then
     SUBTITLES_SRT="$FIXED_SRT"
   fi
   CURRENT_STEP=4
+
+  if [[ "$LANG_IN" != "$LANG_OUT" ]]; then
+    echo "[4/$STEPS] Перевожу субтитры ($LANG_IN → $LANG_OUT) через $AI_PROVIDER..."
+    TRANSLATED_SRT="/app/subtitles/subtitles_translated.srt"
+    AI_API_KEY_FILE="$AI_KEY_FILE" AI_PROVIDER="$AI_PROVIDER" \
+      python3 /app/scripts/translate_srt.py "$SUBTITLES_SRT" "$TRANSLATED_SRT" "$LANG_IN" "$LANG_OUT" || {
+      echo "[WARN] Перевод не удался, использую непереведённые субтитры"
+    }
+    if [[ -f "$TRANSLATED_SRT" ]]; then
+      SUBTITLES_SRT="$TRANSLATED_SRT"
+    fi
+    CURRENT_STEP=5
+  fi
 fi
 
 echo "[$CURRENT_STEP/$STEPS] Конвертирую SRT в ASS..."
