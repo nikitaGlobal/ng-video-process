@@ -217,8 +217,14 @@ else
   VIDEO_FILTER="$SUB_FILTER"
 fi
 
-FINAL_STEP=$((CURRENT_STEP + 1))
-echo "[$FINAL_STEP/$STEPS] Рендерю видео с субтитрами (Telegram-формат)..."
+# Fix step display: when AI is disabled, CURRENT_STEP may not increment properly
+# Show actual step number over total steps
+if [[ "$CURRENT_STEP" -gt "$STEPS" ]]; then
+  FINAL_STEP=$STEPS
+else
+  FINAL_STEP="$CURRENT_STEP"
+fi
+echo "[$FINAL_STEP/$STEPS] Рендеринг видео с субтитрами (Telegram-формат)..."
 
 FFMPEG_INPUTS=(-i "$INPUT")
 if [[ -n "$LOGO_PATH" ]]; then

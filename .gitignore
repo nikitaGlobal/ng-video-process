@@ -1,3 +1,7 @@
 output/
 .ai_api_key
 .DS_Store
+input/
+cache/
+subtitles/
+models/
